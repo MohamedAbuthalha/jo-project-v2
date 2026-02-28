@@ -172,6 +172,26 @@ A sample integration test demonstrates tenant onboarding.
 - Maintain both `role` (string) and `roles` (refs) until all code migrates.
 - Add new migrations to `server/src/utils` and call them from `scripts/run_migrations.sh`.
 
+> **Troubleshooting**
+>
+> If you see a `Tenant context required` error while an authenticated
+> tenant administrator is trying to create data, it usually means the
+> request lacked a valid tenant context.  This can happen when:
+>
+> * The user record has no `tenantId` (common after migrating a
+>   pre‑multi‑tenant database).
+> * There is no default tenant in the database yet.
+>
+> The middleware now handles both cases:
+> it will lazily create a `default` tenant if one doesn’t exist, then
+> assign it to any legacy user and persist the change.  That means the
+> error should disappear even if you forgot to run the migration script,
+> though you should still execute `bash scripts/run_migrations.sh` to
+> properly populate all documents.
+> 
+> If you continue to encounter issues, verify that the JWT returned by
+> `/auth/login` includes a `tenantId` field and that the `Tenant`
+> collection contains at least one document.
 ### CI/CD
 
 Include the migration script as a pre‑deploy step. Provide `MONGO_URI`, `MONGO_URI_TEMPLATE`, and test database URIs as environment variables.

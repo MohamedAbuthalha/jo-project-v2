@@ -49,9 +49,120 @@ export function PostEditorPage() {
     [id, isEdit]
   );
 
-  /* ---- All existing logic unchanged ---- */
+  // load draft from localStorage when editor mounts
+  useEffect(() => {
+    const raw = localStorage.getItem(draftKey);
+    if (raw) {
+      try {
+        const draft = JSON.parse(raw);
+        if (draft.title) setValue("title", draft.title);
+        if (draft.status) setValue("status", draft.status);
+        if (draft.excerpt) setValue("excerpt", draft.excerpt);
+        if (draft.content) setContent(draft.content);
+        if (Array.isArray(draft.categories)) setSelectedCategories(draft.categories);
+        if (Array.isArray(draft.tags)) setTags(draft.tags);
+      } catch {} // ignore malformed
+    }
+  }, [draftKey, setValue]);
 
-  // (keeping your entire logic exactly as-is...)
+  // fetch categories and post when editing
+  useEffect(() => {
+    let cancelled = false;
+    const fetch = async () => {
+      try {
+        const [catRes, postRes] = await Promise.all([
+          api.get("/categories"),
+          isEdit ? api.get(`/posts/${id}`) : Promise.resolve({ data: null })
+        ]);
+
+        if (cancelled) return;
+        setCategories(catRes.data);
+
+        if (isEdit && postRes.data) {
+          const post = postRes.data;
+          setValue("title", post.title);
+          setValue("status", post.status);
+          setValue("excerpt", post.excerpt || "");
+          setContent(post.content);
+          setSelectedCategories(post.categories?.map((c) => c._id) || []);
+          setTags(post.tags || []);
+        }
+      } catch (e) {
+        setError(e?.response?.data?.message || "Failed to load data");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+    fetch();
+    return () => {
+      cancelled = true;
+    };
+  }, [id, isEdit, setValue]);
+
+  // draft autosave whenever relevant data changes
+  useEffect(() => {
+    const save = () => {
+      const draft = {
+        title: (document.querySelector('input[name="title"]')?.value) || "",
+        status: (document.querySelector('select[name="status"]')?.value) || "draft",
+        excerpt: (document.querySelector('textarea[name="excerpt"]')?.value) || "",
+        content,
+        categories: selectedCategories,
+        tags
+      };
+      localStorage.setItem(draftKey, JSON.stringify(draft));
+      setDraftSavedAt(Date.now());
+    };
+    const timeout = setTimeout(save, 500);
+    return () => clearTimeout(timeout);
+  }, [content, selectedCategories, tags, draftKey]);
+
+  const toggleCategory = (catId) => {
+    setSelectedCategories((prev) =>
+      prev.includes(catId)
+        ? prev.filter((x) => x !== catId)
+        : [...prev, catId]
+    );
+  };
+
+  const handleAddTag = (evt) => {
+    evt.preventDefault();
+    const text = evt.currentTarget.tag.value.trim();
+    if (text && !tags.includes(text)) {
+      setTags((prev) => [...prev, text]);
+    }
+    evt.currentTarget.tag.value = "";
+  };
+
+  const removeTag = (tag) => {
+    setTags((prev) => prev.filter((t) => t !== tag));
+  };
+
+  const onSubmit = async (formData) => {
+    setError("");
+    setLoading(true);
+    try {
+      const payload = {
+        ...formData,
+        content,
+        categories: selectedCategories,
+        tags
+      };
+      let res;
+      if (isEdit) {
+        res = await api.patch(`/posts/${id}`, payload);
+      } else {
+        res = await api.post("/posts", payload);
+      }
+      localStorage.removeItem(draftKey);
+      notify({ type: "success", message: "Post saved" });
+      navigate("/dashboard/posts");
+    } catch (e) {
+      setError(e?.response?.data?.message || "Failed to save post");
+    } finally {
+      setLoading(false);
+    }
+  };
 
   /* ---- UI ---- */
 
@@ -82,7 +193,7 @@ export function PostEditorPage() {
       <ErrorBanner message={error} />
 
       {!loading && (
-        <form onSubmit={handleSubmit(() => {})} className="editor-form">
+        <form onSubmit={handleSubmit(onSubmit)} className="editor-form">
           {/* TITLE */}
           <div className="form-group">
             <label>Title</label>
